@@ -9,13 +9,14 @@ from scipy.spatial.distance import pdist, squareform
 #testing speed
 import time
 # globals for keeping track of clusters
-looped_points_list = []
+looped_points_bool_mask = []
+
 
 def polar_to_poly(polars,dims):
     ret = []
     for i in range(len(polars)):
-        rho = polars[i][1]
-        theta = polars[i][2]
+        rho = polars[i][0]
+        theta = polars[i][1]
 
         b = rho/np.sin(theta)
         m = -np.cos(theta)/np.sin(theta)
@@ -24,7 +25,7 @@ def polar_to_poly(polars,dims):
     return ret
 
 def compute_dist(p1,p2):
-    global looped_points_list
+    global looped_points_bool_mask
     # currently just does 1 point pair at a time
     # could be a bottleneck
     # regular distance, pythagoras my goat
@@ -35,10 +36,10 @@ def compute_dist(p1,p2):
     dist2 = np.linalg.norm(p1-p2_shift)
 
     if dist1 > dist2:
-        looped_points_list.append(True)
+        looped_points_bool_mask.append(True)
         return dist2
     else:
-        looped_points_list.append(False)
+        looped_points_bool_mask.append(False)
         return dist1
 
 def find_clusters(data):
@@ -63,7 +64,7 @@ def find_clusters(data):
     # the globals create a bool mask for which data pairs "wrap" around
     # this is bad and easy to break, but it works for now
     distance_matrix = squareform(pdist(data_norm, metric=compute_dist))
-    db = DBSCAN(eps=0.1,min_samples=5,metric="precomputed")
+    db = DBSCAN(eps=0.05,min_samples=6,metric="precomputed")
     db.fit_predict(distance_matrix)
     ret = dict((
         ("labels",db.labels_),
@@ -72,9 +73,106 @@ def find_clusters(data):
     
     return ret
 
-def pos_calc(kp,conts,lin_pol,lin_pts,dims):
-    global looped_points_list
+def find_looped_clusters(clusters):
+    global looped_points_bool_mask
+    # the list is a global and the mask is easy to break, be advised
+    loops_mat = squareform(np.array(looped_points_bool_mask,dtype=bool))
+    print("cluster labels:",type(clusters["labels"]),np.shape(clusters["labels"]),"\n",clusters["labels"])
+    #print("cluster core samples:",clusters["core_samples"])
+    print(np.shape(loops_mat),"matrix of looped pts\n",loops_mat)
 
+    # this returns two arrays, first one holds label of each cluster label
+    # second one holds first index belonging in corresponding cluster in first arr
+    unique_clusters = np.unique(clusters["labels"],True)
+
+    # for each cluster that's not -1 label (noise):
+    # check if distance to others with same label was looped
+    # do this with loops_mat row corresponding to first index of clusterpoint
+    # from this row take index of each element with same label
+    # these indexes should then be referenced to the bool mask of looped dists
+    # if any is found to be True (maybe too strict?), that label is "looped"
+
+    # this should be done more elegant like, first pass at problem
+    was_looped = []
+
+    for i in range(len(unique_clusters[0])):
+        print("cluster label:",unique_clusters[0][i],"first idx:",unique_clusters[1][i])
+        was_looped.append(False)
+        if unique_clusters[0][i] >= 0: #-1 is noise
+            for j in range(len(clusters["labels"])):
+                if unique_clusters[0][i] == clusters["labels"][j]:
+                    # here we get each index j of labeled cluster
+                    # look at bool mask from first point to j to see if was looped
+                    if loops_mat[unique_clusters[1][i]][j] == True and was_looped[i] == False:
+                        was_looped[i] = True
+                        print("found looped dist at ",unique_clusters[1][i],j)
+
+    return (unique_clusters[0],unique_clusters[1],was_looped)
+                        
+def shift_looped_pts(data,clusters,looped_labels):
+    labeled_lines = np.asarray(list(zip(clusters["labels"],data[:,0],data[:,1])))
+    print(np.shape(labeled_lines),type(labeled_lines))
+    print(labeled_lines[0],print(type(labeled_lines[0][0])))
+    shifted_pts = np.array(data)
+    
+    for i in range(len(looped_labels[0])):
+        if looped_labels[0][i] >= 0: #-1 labels are noise
+            if looped_labels[2][i] == True:
+                # in this case looped labels[0][i] is the label of a looped group
+                # do point shifting logic 
+                idxs = np.nonzero(labeled_lines[:,0] == looped_labels[0][i])
+                idxs = np.asarray(idxs[0])
+                #print(np.shape(idxs),type(idxs))
+                print("looped group idxs",idxs,len(idxs))
+                #print(len(shifted_pts[idxs]),shifted_pts[idxs])
+
+                for j in range(len(idxs)):
+                    #hard coded value because data is constrained 
+                    #might cause problems later?
+                    #for pts in looped group, shift pts with negative rho
+                    #clusters at approx -rho(max),0 and rho(max),pi arent concerning
+                    #this is because they represent lines out of picture
+                    #so we can just shift theta vals by -pi for negative rho
+                    if shifted_pts[idxs[j]][0] < 0:
+                        shifted_pts[idxs[j]][0] = -1*shifted_pts[idxs[j]][0]
+                        shifted_pts[idxs[j]][1] = shifted_pts[idxs[j]][1] - np.pi
+
+    
+    return np.c_[clusters["labels"],shifted_pts]
+
+def centroids_calc(looped_labels,shifted_pts,dims):
+    centroid_dict = dict()
+    for i in range(len(looped_labels[0])):
+        if looped_labels[0][i] >= 0: #-1 labels are noise
+            idxs = np.nonzero(shifted_pts[:,0] == looped_labels[0][i])
+            idxs = np.asarray(idxs[0])
+            #calculate mean for indexed, shifted points
+            #arithmetic mean:
+            print(len(shifted_pts[idxs,1:]),np.shape(shifted_pts[idxs,1:]))
+            mean_arith = np.mean(shifted_pts[idxs,1:],axis=0)
+
+            print("arithmetic mean, group",looped_labels[0][i],":",mean_arith)
+            # if mean for a looped group falls outside of scope, need to flip back
+            # which means rho sign flip and theta + pi
+            if mean_arith[0] > dims[1] or mean_arith[1] < 0 :
+                mean_arith[0] = -mean_arith[0]
+                mean_arith[1] = mean_arith[1] + np.pi
+            centroid_dict.update({f"mean_arith_g{looped_labels[0][i]}":mean_arith})
+
+            rect_pt_max = np.max(shifted_pts[idxs,1]),np.max(shifted_pts[idxs,2])
+            rect_pt_min = np.min(shifted_pts[idxs,1]),np.min(shifted_pts[idxs,2])
+            print(rect_pt_max,rect_pt_min)
+            mean_geom = np.mean((rect_pt_min,rect_pt_max),axis=0)
+            print(mean_geom)
+            if mean_geom[0] > dims[1] or mean_geom[1] < 0 :
+                mean_geom[0] = -mean_geom[0]
+                mean_geom[1] = mean_geom[1] + np.pi
+            centroid_dict.update({f"mean_geom_g{looped_labels[0][i]}":mean_geom})
+    return centroid_dict
+
+def pos_calc(kp,conts,lin_pol,lin_pts,dims):
+    global looped_points_bool_mask
+    print("img dims:",dims)
     mask = np.zeros(dims,dtype=np.uint8)
     mask = cv.drawKeypoints(mask, kp, np.array([]), (0, 0, 255),
                             cv.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
@@ -83,35 +181,32 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims):
         x = int(kp_arr[i][1])
         y = int(kp_arr[i][0])
         mask[x][y] = 255
-    #cv.imshow("mask",mask)
 
-    looped_points_list = []
-    # this might be unnecessary; just how I managed to plot this
-    polys = polar_to_poly(lin_pol,dims)
+    looped_points_bool_mask = []
+    # polynomials might be unnecessary; just how I managed to plot this
+    polys = polar_to_poly(lin_pol[:,1:],dims)
     clusters = find_clusters(lin_pol[:,1:])
-    # the list is a global and the mask is easy to break, be advised
-    looped_points_mat = squareform(np.array(looped_points_list,dtype=bool))
-    print("cluster labels:",type(clusters["labels"]),np.shape(clusters["labels"]),"\n",clusters["labels"])
-    #print("cluster core samples:",clusters["core_samples"])
-    print(np.shape(looped_points_mat),"matrix of looped pts\n",looped_points_mat)
-
-    unique_clusters = np.unique(clusters["labels"],True)
-    print(unique_clusters)
-
+    looped_labels = find_looped_clusters(clusters)
+    print(looped_labels)
+    shifted_pts = shift_looped_pts(lin_pol[:,1:],clusters,looped_labels)
+    print("shifted points:",np.shape(shifted_pts))
+    centroid_dict = centroids_calc(looped_labels,shifted_pts,dims)
 
     ################################################
     # end of script with a bunch of matplotlib stuff
     ################################################
+    
     end_time = time.perf_counter()
-    plt.figure(figsize=(16,6))
-    ax1 = plt.subplot(1,2,1)
+    #plt.figure(figsize=(14,12))
+    fig, axs = plt.subplots(2,2,figsize=(12,9))
+    ax1 = axs[0,0]
     for i in range(len(polys)):
         x_vals, y_vals = polys[i].linspace(n=50)
         ax1.plot(x_vals,y_vals)
     ax1.set_xlim(left=0,right=320)
     ax1.set_ylim(bottom=0,top=240)
 
-    ax2 = plt.subplot(1,2,2)
+    ax2 = axs[0,1]
     ax2.grid(True)
     ax2.set_xlabel("theta (angle)")
     ax2.set_ylabel("rho (dist)")
@@ -119,6 +214,42 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims):
     #ax2.xaxis.set_major_locator(tck.MultipleLocator(np.pi / 2)) 
     ax2.autoscale(axis="x",tight=True)
     ax2.scatter(lin_pol[:,2],lin_pol[:,1],c=clusters["labels"],s=8,marker="x")#theta,rho
+
+    ax3 = axs[1,0]
+    ax3.set_xlim(ax1.get_xlim())
+    ax3.set_ylim(ax1.get_ylim())
+        
+    ax4 = axs[1,1]
+    ax4.grid(True)
+    ax4.set_xlim(ax2.get_xlim())
+    ax4.set_ylim(ax2.get_ylim())
+
+    
+    mask_arith = np.array(mask)
+    mask_geom = np.array(mask)
+    for key,value in centroid_dict.items():
+        b = value[0]/np.sin(value[1])
+        m = -np.cos(value[1])/np.sin(value[1])
+        poly = Polynomial([b,m],domain=[0,dims[1]],window=[0,dims[1]])
+        if "mean_arith" in key:
+            ax4.scatter(value[1],value[0],marker="x")
+            x_vals, y_vals = poly.linspace(n=50)
+            ax3.plot(x_vals,y_vals)
+            cv.line(mask_arith,(0,int(poly(0))),(dims[1],int(poly(dims[1]))),(0,255,0),1)
+        elif "mean_geom" in key:
+            ax4.scatter(value[1],value[0],s=6)
+            x_vals, y_vals = poly.linspace(n=50)
+            ax3.plot(x_vals,y_vals,linestyle="dashed")
+            cv.line(mask_geom,(0,int(poly(0))),(dims[1],int(poly(dims[1]))),(0,255,0),1)
+        print(key,value)
+    
+    cv.imshow("mask",mask)
+    cv.imshow("arith",mask_arith)
+    cv.imshow("geom",mask_geom)
+    #this is for personal use, change "+X+Y" to change where plot window opens
+    mngr = plt.get_current_fig_manager()
+    mngr.window.geometry("+200-100")
+
     plt.show()
 
     return end_time
