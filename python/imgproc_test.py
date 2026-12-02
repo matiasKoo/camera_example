@@ -40,7 +40,7 @@ class houghparams:
     max_rho=320 # this is usually gotten from img dimensions
     rho_step=1
     min_theta=0.0001 #dodging some zero divisions with these, prob not optimal
-    max_theta=0.0001+(np.pi)
+    max_theta=np.pi-0.0001
     theta_step=np.pi/360
 
 class retvals:
@@ -57,9 +57,11 @@ def line_func(func_slope,func_x,func_b):
 
 # returns two 2d points which define a line hough algo detected
 # probably unnecessary now that I know there is a much simpler expression for a polar line
-# that being y=(-cos(th)/sin(th))x+(rho/sin(th))
+# that being y=(-cos(th)/sin(th))x+(rho/sin)
 def hough_pts(polars,img_dims):
     ret_arr = []
+    if polars is None:
+        raise TypeError("no lines detected")
     #ret_arr = np.zeros((len(polars),2))
     #print("ret arr: ",np.shape(ret_arr),"\nlens: ",len(ret_arr),len(polars))
     for i in range(len(polars)):
@@ -77,12 +79,10 @@ def hough_pts(polars,img_dims):
         # however, that means slope is actually infinite, not zero
         # this should be handled in some other manner
         # for now dodging by setting step for hough lines so that these values arent met
-        if np.tan(theta) == 0:
-            slope = 0 
-        elif theta == np.pi/2:
-            slope = 10**10
-        else:
-            slope = -1/np.tan(theta)
+        if theta == 0 or theta == np.pi/2:
+            raise ValueError("somehow theta was undefined")
+
+        slope = -1/np.tan(theta) 
         y_intercept = y0-slope*x0
 
         #draw lines
