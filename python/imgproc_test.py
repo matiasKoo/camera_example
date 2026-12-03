@@ -75,12 +75,9 @@ def hough_pts(polars,img_dims):
 
         # y-intercept is found at y1-m*x1 (b = y-mx)
         # slope is simply -1/tan(theta)
-        # the following is insanely bad; if theta = 0, tan(theta) = 0 as well
-        # however, that means slope is actually infinite, not zero
-        # this should be handled in some other manner
-        # for now dodging by setting step for hough lines so that these values arent met
+        # for now dodging division by zero by setting step for hough lines so that these values arent met
         if theta == 0 or theta == np.pi/2:
-            raise ValueError("somehow theta was undefined")
+            raise ValueError("somehow theta resulted in undefined")
 
         slope = -1/np.tan(theta) 
         y_intercept = y0-slope*x0
