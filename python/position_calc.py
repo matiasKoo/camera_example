@@ -256,7 +256,7 @@ def kp_classify(jenks,kp_arr,mean_lines,dims):
 """
 
 
-def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0):
+def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     global looped_points_bool_mask
     global bgr_dict
     print("img dims:",dims)
@@ -291,7 +291,83 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0):
     #loop_monster_start = time.perf_counter()
     jenks = jnb(2)
     kp_group_idx = kp_classify(jenks,kp_arr,mean_lines,dims)
+    print(f"group idx:\n{kp_group_idx}")
     #print(f"kp_classify took:{(time.perf_counter()-loop_monster_start)*10**3:.4f}ms")
+    
+    
+    fig, axs_0 = plt.subplots(2,2,squeeze=True)
+    imgs = []
+    for i in range(len(kp_group_idx)):
+        imgs.append(img)
+    for i in range(len(kp_group_idx)):
+        sel_kps = kp_arr[kp_group_idx[i]]
+
+        if i%2 == 0:
+            # hard coded way: this is horizontal
+            print(f"Horizontal line {i+1}:")
+            sorted_pts = sel_kps[sel_kps[:,0].argsort()]
+            dists = np.diff(sorted_pts,axis=0)
+            dists = np.linalg.norm(dists,axis=1)
+
+        else:
+            # these are vertical
+            print(f"Vertical line {i+1}:")
+            sorted_pts = sel_kps[sel_kps[:,1].argsort()]
+            dists = np.diff(sorted_pts,axis=0)
+            dists = np.linalg.norm(dists,axis=1)
+        
+        # camera hfov is 31,1deg, vfov 0,96deg (diag fov 38,6)
+        # the image plane is (roughly) 128 cm * 96 cm at 230cm distance
+        # points on the target are roughly spaced 12,5 cm apart
+        # the image plane is 320x240
+        # meaning one pixel is h = 128cm/320=0,4cm (or v = 96cm/240 = 0,4 ofc)
+        print(dists)
+        print(f"no projection median:{np.median(dists):.2f}px, mean: {np.mean(dists):.2f}px")
+        dists = 0.4*dists
+        print(dists)
+        print(f"no projection median:{np.median(dists):.2f}cm, mean: {np.mean(dists):.2f}cm")
+
+        # suuntavektori (heading vector? w/e its called its parallel to the line)
+        # it is always (1,a) for a first degree polynomial
+        # then make it into a unit vector by dividing it by its length
+        # line y-intercept coordinate (0,b) is then subtracted from data
+        # this is so we can treat (0,b) as origo
+        # a unit vector starting from origo can be "stretched" to get a scalar that tells us which point is closest to a data
+        # we dot product the shifted data points with the unit vector as the "stretching"
+        # then multiplying the unit vector with the scalar and shifting back by adding (0,b) we get coordinates of the data projected on the line
+
+        line = Polynomial.fit(sorted_pts[:,0],sorted_pts[:,1],1)
+        b,a = line.convert().coef
+        v = np.array([1,a])
+        v_u = v / np.linalg.norm(v)
+        p = np.array([0,b])
+        p_t = sorted_pts - p
+        s = np.dot(p_t,v_u)
+        proj = p + np.outer(s,v_u)
+        proj_sort = proj[proj[:,0].argsort()] if i % 2 == 0 else proj[proj[:,1].argsort()]
+        dists_proj = np.diff(proj_sort,axis=0)
+        dists_proj = np.linalg.norm(dists_proj,axis=1)
+        print(dists_proj)
+        print(f"projected median:{np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
+        dists_proj = 0.4*dists_proj
+        print(dists_proj)
+        print(f"projected median:{np.median(dists_proj):.2f}cm, mean: {np.mean(dists_proj):.2f}cm")
+
+        axs_0[int(i/2)][i%2].set_xlim(0,320)
+        axs_0[int(i/2)][i%2].set_ylim(0,240)
+        x,y = line.linspace(n=50,domain = [0,320])
+        axs_0[int(i/2)][i%2].plot(x,y)
+        axs_0[int(i/2)][i%2].scatter(proj[:,0],proj[:,1],marker="x")
+
+        print(type(img),np.shape(img))
+        print(np.shape(imgs))
+        for j in range(len(proj)):
+            circ_img = imgs[i].copy()
+            imgs[i]=cv.circle(circ_img, (int(proj[j,0]), int(proj[j,1])), radius=1, color=bgr_dict[list(bgr_dict.keys())[i]], thickness=1)
+        for j in range(len(imgs)):
+            cv.imshow(f"projected line{i}",imgs[i])    
+
+
 
     end_time = time.perf_counter()
 
@@ -371,6 +447,8 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0):
 if __name__ == '__main__':
     
     imagefile  = cv.imread('img/data/13_50_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
+    #imagefile  = cv.imread('img/data/13_55_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
 
     start_time = time.perf_counter()
@@ -378,7 +456,7 @@ if __name__ == '__main__':
     ret = imp.img_proc(imagefile,showimg=False)
     #print(ret.img_dims,type(ret.img_dims))
 
-    progtime = pos_calc(ret.keypoints,ret.conts,ret.lines_polar,ret.lines_pts,ret.img_dims,start_time)
+    progtime = pos_calc(img_rgb,ret.keypoints,ret.conts,ret.lines_polar,ret.lines_pts,ret.img_dims,start_time)
 
     print(f"position_calc.py took: {progtime*10**3:.4f} ms")
     cv.waitKey(0)
