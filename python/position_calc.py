@@ -11,6 +11,10 @@ from jenkspy import JenksNaturalBreaks as jnb
 
 import imgproc_test as imp
 
+#params
+db_eps = 0.05
+db_min_samp = 15
+
 # globals
 looped_points_bool_mask = [] #mask for keeping track of clusters
 bgr_dict = {
@@ -208,9 +212,8 @@ def centroids_calc(looped_labels,shifted_pts,dims):
     return centroid_dict
 
 
-def kp_classify(jenks,kp_arr,mean_lines,dims):
+def kp_classify(jenks,kp_arr,mean_lines,dims): # assumes shape (2,2*n,2)
     ret = []
-    # will break when mean_lines doesnt have both geom and arith (mean_lines shape is (2,2,2))
     for i in range(len(mean_lines)):
         lines = []
         for j in range(len(mean_lines[i])):
@@ -218,7 +221,7 @@ def kp_classify(jenks,kp_arr,mean_lines,dims):
             b = rho/np.sin(theta)
             m = -np.cos(theta)/np.sin(theta)
             lines.append(Polynomial([b,m],domain=[0,dims[1]],window=[0,dims[1]]))
-        if len(lines)>2:
+        if len(lines) > 2:
             warnings.warn(f"more than 2 lines in {"arith"if i == 0 else "geom"}, cnt: {len(lines)}")
         
         # classify keypoints based on closest line
@@ -241,10 +244,9 @@ def kp_classify(jenks,kp_arr,mean_lines,dims):
             min_group_idx = np.asarray(jenks.labels_ == min_label).nonzero()[0]
             ret.append(sorted_idx[min_group_idx])
 
-    return ret
         # calculate intersection of mean lines and classify a kp as center
         # maybe not needed?
-"""
+        """
         for j in range(len(lines)-1):
             diff = lines[j]-lines[j+1]
             # solving for x0 in g(x0)=0 gives us intersection (x0,y0) at f1(x0)=y0 
@@ -253,10 +255,43 @@ def kp_classify(jenks,kp_arr,mean_lines,dims):
             # calculate closest keypoint from each intersection
             dists = np.sum((kp_arr-(x_crossing,y_crossing))** 2, axis=1) #squared dist
             idx = np.argmin(dists)
-"""
+        """
+    return ret
 
+def data_mean_line_projection(pts): # projects sorted points to a mean line
+    # put this in its own function though it is not going to be used atm
 
-def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
+    # suuntavektori (heading vector? w/e its called its parallel to the line)
+    # it is always (1,a) for a first degree polynomial
+    # then make it into a unit vector by dividing it by its length
+    # line y-intercept coordinate (0,b) is then subtracted from data
+    # this is so we can treat (0,b) as origo
+    # a unit vector starting from origo can be "stretched" to get a scalar that tells us which point is closest to a data
+    # we dot product the shifted data points with the unit vector as the "stretching"
+    # then multiplying the unit vector with the scalar and shifting back by adding (0,b) we get coordinates of the data projected on the line
+    
+    line = Polynomial.fit(pts[:,0],pts[:,1],1)
+    b,a = line.convert().coef
+    v = np.array([1,a])
+    v_u = v / np.linalg.norm(v)
+    p = np.array([0,b])
+    p_t = pts - p
+    s = np.dot(p_t,v_u)
+    proj = p + np.outer(s,v_u)
+    proj_sort_x = proj[proj[:,0].argsort()]
+    proj_sort_y = proj[proj[:,1].argsort()]
+    dists_proj_x = np.diff(proj_sort_x,axis=0)
+    dists_proj_x = np.linalg.norm(dists_proj_x,axis=1)
+    dists_proj_y = np.diff(proj_sort_y,axis=0)
+    dists_proj_y = np.linalg.norm(dists_proj_y,axis=1)
+
+    dists_proj = dists_proj_x if np.mean(dists_proj_x) < np.mean(dists_proj_y) else dists_proj_y
+    print("Projected:\t--------------------")
+    print(f"PX:median: {np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
+
+    return 
+
+def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
     global looped_points_bool_mask
     global bgr_dict
     print("img dims:",dims)
@@ -269,13 +304,13 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     looped_points_bool_mask = []
     # polynomials might be unnecessary; just how I managed to plot this
     poly_hough_lines = polar_to_poly(lin_pol[:,1:],dims)
-    db = DBSCAN(eps=0.1,min_samples=6,metric="precomputed")
+    db = DBSCAN(eps=db_eps,min_samples=db_min_samp,metric="precomputed")
     clusters = find_clusters(db,lin_pol[:,1:])
     looped_labels = find_looped_clusters(clusters)
     #print(looped_labels)
     shifted_pts = shift_looped_pts(lin_pol[:,1:],clusters,looped_labels)
     #print("shifted points:",np.shape(shifted_pts))
-    #todo:dict might be wrong type of return data, could just be 3d array?
+    #dict might be wrong type of return data, could just be 3d array?
     centroid_dict = centroids_calc(looped_labels,shifted_pts,dims)
 
     # layer = arith or geom, always len = 2
@@ -292,125 +327,103 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     jenks = jnb(2)
     kp_group_idx = kp_classify(jenks,kp_arr,mean_lines,dims)
     print(f"group idx:\n{kp_group_idx}")
+
+    if len(kp_group_idx) > 4:
+        print("selecting most likely lines, more than 2*2 classified")
+        # keep only 2*2 longest point groups (need to fix this when picking if mean/arith)
+        # this turned out way too long, probably not doing this the smart way
+        group_half = int(len(kp_group_idx)/2)
+        if group_half != len(kp_group_idx)/2:
+            warnings.warn("kp_group_idx not even")
+            print(f"group_half: {group_half}, len(kp_group_idx)/2: {len(kp_group_idx)/2}")
+
+        pts_len_arr = []
+        for x in kp_group_idx:
+            pts_len_arr.append(len(x))
+        pts_len_arr = np.reshape(np.asarray(pts_len_arr),(2,group_half))
+        pts_len_arr = np.sort(pts_len_arr,axis=1)
+        g0_longest = [pts_len_arr[0,-1],pts_len_arr[0,-2]]
+        g1_longest = [pts_len_arr[1,-1],pts_len_arr[1,-2]]
+        print(g0_longest,g1_longest)
+        shortened_kp_groups = []
+        for i,x in enumerate(kp_group_idx):
+            if i < group_half and (len(x) >= g0_longest[0] or len(x) >= g0_longest[1]):
+                shortened_kp_groups.append(x)
+            if i >=group_half and (len(x) >= g1_longest[0] or len(x) >= g1_longest[1]):
+                shortened_kp_groups.append(x)
+        kp_group_idx = shortened_kp_groups
+                
     #print(f"kp_classify took:{(time.perf_counter()-loop_monster_start)*10**3:.4f}ms")
     
     
     #fig, axs_0 = plt.subplots(2,2,squeeze=True)
-    imgs = []
     center_pt_ari = np.intersect1d(kp_group_idx[0],kp_group_idx[1])
     center_pt_geom = np.intersect1d(kp_group_idx[2],kp_group_idx[3])
     print(center_pt_ari,center_pt_geom)
-    for i in range(len(kp_group_idx)):
-        imgs.append(img)
+    #if img is not None:
+    #   imgs = []
+    #   for i in range(len(kp_group_idx)):
+    #       imgs.append(img)
     for i in range(len(kp_group_idx)):
         sel_kps = kp_arr[kp_group_idx[i]]
-
-        if i%2 == 0:
-            # hard coded way: this is horizontal
-            print(f"~~~~~~Horizontal line {i+1}:~~~~~~")
-            sorted_pts = sel_kps[sel_kps[:,0].argsort()]
-            dists = np.diff(sorted_pts,axis=0)
-            dists = np.linalg.norm(dists,axis=1)
-
-        else:
-            # these are vertical
-            print(f"~~~~~~Vertical line {i+1}:~~~~~~")
-            sorted_pts = sel_kps[sel_kps[:,1].argsort()]
-            dists = np.diff(sorted_pts,axis=0)
-            dists = np.linalg.norm(dists,axis=1)
+        sorted_by_x = sel_kps[sel_kps[:,0].argsort()]
+        sorted_by_y = sel_kps[sel_kps[:,1].argsort()]
+        dists_x = np.linalg.norm(np.diff(sorted_by_x,axis=0),axis=1)
+        dists_y = np.linalg.norm(np.diff(sorted_by_y,axis=0),axis=1)
+        horizontal = True if np.mean(dists_x) < np.mean(dists_y) else False
+        print(f"~~~~~~~~~~~~Line{i}, {"horizontal" if horizontal else "vertical"}~~~~~~~~~~~~")
+        print(f"X-px: median: {np.median(dists_x):.2f}px, mean: {np.mean(dists_x):.2f}px")
+        print(f"Y-px: median: {np.median(dists_y):.2f}px, mean: {np.mean(dists_y):.2f}px")
         
+        #
+        # image is possibly magnified
+        # furthermore, the image is not taken in perfect control, meaning estimations are thrown off by this as well
+        #
         # camera hfov is 31,1deg, vfov 23,5deg (diag fov 38,6)
         # the image plane is (roughly) 128 cm * 96 cm at 230cm distance
         # points on the target are roughly spaced 12,5 cm apart
         # the image plane is 320x240
         # meaning one pixel is h = 128cm/320=0,4cm (or v = 96cm/240 = 0,4 ofc)
-        #print(dists)
-        #nproj_median = np.median(dists)
-        #nproj_mean = np.mean(dists)
-        print(f"Non-projected:\t--------------------")
-        print(f"PX:median: {np.median(dists):.2f}px, mean: {np.mean(dists):.2f}px")
-        #dists = 0.4*dists
-        #print(dists)
-        #print(f"CM:median: {0.4*nproj_median:.2f}cm, mean: {0.4*nproj_mean:.2f}cm")
-        
-
-        # suuntavektori (heading vector? w/e its called its parallel to the line)
-        # it is always (1,a) for a first degree polynomial
-        # then make it into a unit vector by dividing it by its length
-        # line y-intercept coordinate (0,b) is then subtracted from data
-        # this is so we can treat (0,b) as origo
-        # a unit vector starting from origo can be "stretched" to get a scalar that tells us which point is closest to a data
-        # we dot product the shifted data points with the unit vector as the "stretching"
-        # then multiplying the unit vector with the scalar and shifting back by adding (0,b) we get coordinates of the data projected on the line
-        """
-        line = Polynomial.fit(sorted_pts[:,0],sorted_pts[:,1],1)
-        b,a = line.convert().coef
-        v = np.array([1,a])
-        v_u = v / np.linalg.norm(v)
-        p = np.array([0,b])
-        p_t = sorted_pts - p
-        s = np.dot(p_t,v_u)
-        proj = p + np.outer(s,v_u)
-        proj_sort = proj[proj[:,0].argsort()] if i % 2 == 0 else proj[proj[:,1].argsort()]
-        dists_proj = np.diff(proj_sort,axis=0)
-        dists_proj = np.linalg.norm(dists_proj,axis=1)
-        #print(dists_proj)
-        print("Projected:\t--------------------")
-        print(f"PX:median: {np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
-        #dists_proj = 0.4*dists_proj
-        #print(dists_proj)
-        #print(f"CM:median: {np.median(dists_proj):.2f}cm, mean: {np.mean(dists_proj):.2f}cm")
-
-        axs_0[int(i/2)][i%2].set_xlim(0,320)
-        axs_0[int(i/2)][i%2].set_ylim(0,240)
-        x,y = line.linspace(n=50,domain = [0,320])
-        axs_0[int(i/2)][i%2].plot(x,y)
-        axs_0[int(i/2)][i%2].scatter(proj[:,0],proj[:,1],marker="x")
-        """
-        #print(type(img),np.shape(img))
-        #print(np.shape(imgs))
-        """
-        for j in range(len(proj)):
-            circ_img = imgs[i].copy()
-            imgs[i]=cv.circle(circ_img, (int(proj[j,0]), int(proj[j,1])), radius=1, color=bgr_dict[list(bgr_dict.keys())[i]], thickness=1)
-        for j in range(len(imgs)):
-            cv.imshow(f"projected line{i}",imgs[i])
-            cv.waitKey(1)    
-        """
-
-        # image is possibly magnified
-        # furthermore, the image is not taken in perfect control, meaning estimations are thrown off by this as well
         # testing is done at l = 230cm
-        # image plane at this distance is 128cm*96cm
-        # meaning pixels are supposed to be 0,4 cm squares
         # 12,5 cm means 31,25px in turn
+        #
+
+        # for correctly ordered points mean should always be the smallest possible values
+        # this is still probably not good in case of diagonal lines, should do some other way of classifying
+        sorted_pts = sorted_by_x if horizontal else sorted_by_y
+        dists = dists_x if horizontal else dists_y
+        len_datas_cnt = len(dists)
+
         h_fov = 31.1*(np.pi/180)
         h_px_angle = h_fov / 320
         v_fov = 23.5*(np.pi/180)
         v_px_angle = v_fov / 240
         scale = 0.4
         total_len = np.linalg.norm(sorted_pts[0]-sorted_pts[-1])
-        expected_len = 31.25*len(dists)
-        print(f"total len: {total_len:.2f}px, scaled: {total_len*scale:.2f}cm")
-        print(f"supposed to be: {expected_len}px/{12.5*len(dists)}cm for {len(dists)+1} points")
-        factor = expected_len/total_len
-        print(f"transform factor: {factor}")
-        print(f"distance based on factor: {factor*230:.2f}cm")
+        expected_len = 31.25*len_datas_cnt
+
+        #tänne jonnekkin taulukointia, jossa valmiiksi laskettuna pikselileveyksiä
+        #esim 200/230/185 jne
+
+        print(f"Total len: {total_len:.2f}px, scaled: {total_len*scale:.2f}cm")
+        print(f"Expected at 230: {expected_len}px/{12.5*len_datas_cnt}cm for {len_datas_cnt+1} points")
+        ratio = expected_len/total_len
+        print(f"Ratio: {ratio}")
+        print(f"Distance based on ratio: {ratio*230:.2f}cm")
+
         # calculate axis tilt based on this?
         # cos a = total_len/expected_len (when middle point is exaclty 230 away...)
-        if factor > 1: #len we got was shorter than expected (only 1 dataset reaches this afaik)
-            tilt = np.acos(total_len/expected_len)
-            print(f"at 230 cm tilt would be: {tilt*(180/np.pi):.2f}deg")
-            #probably another tautology type deal, but tilt is off expected value by about the amount of factor
-            print(f"interestingly factor*tilt is {factor*tilt*(180/np.pi):.2f}deg")
-        else: #len we got was longer than expected (so target is closer than 230)
-            # new distance is gotten from new_len*exp_dist/exp_len
-            estimated_dist = 31.25*230/np.mean(dists)
-            print(estimated_dist)
-
-            
-
-
+        #if ratio >= 1: #measured len shorter than expected len
+        tilt = np.acos(total_len/expected_len)
+        #else: #measured len longer than expected len
+        #    continue
+        print(f"230 cm tilt would be: {tilt*(180/np.pi):.2f}deg")
+        #probably another tautology type deal, but tilt is off expected value by about the amount of ratio
+        print(f"ratio*tilt: {ratio*tilt*(180/np.pi):.2f}deg")
+        # new distance to target can also be derived from new_dist = exp_len*exp_dist/new_len
+        # painful naming convention
+        estimated_dist = 31.25*230/np.mean(dists)
+        print(f"Distance based on scale {estimated_dist:.2f}cm\n")
 
 
     end_time = time.perf_counter()
@@ -493,20 +506,27 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     return end_time-start_time if start_time !=0 else 0
 
 if __name__ == '__main__':
-    
-    imagefile  = cv.imread('img/data/13_50_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    #imagefile  = cv.imread('img/data/13_55_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    #imagefile  = cv.imread('img/data/14_00_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
+    # okay baseline pic initial test pic, distances were not controlled very well in these
+    #imagefile = cv.imread('img/data/13_50_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    # intial test pic with about 15 deg tilt around vertical axis
+    #imagefile = cv.imread('img/data/13_55_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    # intial test pic with about 45 deg tilt around vertical axis
+    #imagefile = cv.imread('img/data/14_00_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    # second measurements, good baseline near perpendicular/centered pic
+    #imagefile = cv.imread("img/data/26-12-08_13-42-im_bw.png", cv.IMREAD_GRAYSCALE)
+    # secon measurements, camera at center height, moved right at 230cm radius a distance equal to ~15,7deg
+    imagefile = cv.imread("img/data/26-12-08_13-54-im_bw.png", cv.IMREAD_GRAYSCALE)
+
+    #img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
 
     start_time = time.perf_counter()
     # img_proc returns class with keypoints, conts, lines_polar, lines_pts, img_dims
-    ret = imp.img_proc(imagefile,showimg=False)
+    ret = imp.img_proc(imagefile,showimg=True)
     #print(ret.img_dims,type(ret.img_dims))
 
-    progtime = pos_calc(img_rgb,ret.keypoints,ret.conts,ret.lines_polar,ret.lines_pts,ret.img_dims,start_time)
+    progtime = pos_calc(ret.keypoints,ret.conts,ret.lines_polar,ret.lines_pts,ret.img_dims,start_time)
 
-    print(f"position_calc.py took: {progtime*10**3:.4f} ms")
+    print(f"\nposition_calc.py took: {progtime*10**3:.4f} ms")
     cv.waitKey(0)
     cv.destroyAllWindows()
