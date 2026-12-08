@@ -269,7 +269,7 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     looped_points_bool_mask = []
     # polynomials might be unnecessary; just how I managed to plot this
     poly_hough_lines = polar_to_poly(lin_pol[:,1:],dims)
-    db = DBSCAN(eps=0.05,min_samples=5,metric="precomputed")
+    db = DBSCAN(eps=0.1,min_samples=6,metric="precomputed")
     clusters = find_clusters(db,lin_pol[:,1:])
     looped_labels = find_looped_clusters(clusters)
     #print(looped_labels)
@@ -295,8 +295,11 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
     #print(f"kp_classify took:{(time.perf_counter()-loop_monster_start)*10**3:.4f}ms")
     
     
-    fig, axs_0 = plt.subplots(2,2,squeeze=True)
+    #fig, axs_0 = plt.subplots(2,2,squeeze=True)
     imgs = []
+    center_pt_ari = np.intersect1d(kp_group_idx[0],kp_group_idx[1])
+    center_pt_geom = np.intersect1d(kp_group_idx[2],kp_group_idx[3])
+    print(center_pt_ari,center_pt_geom)
     for i in range(len(kp_group_idx)):
         imgs.append(img)
     for i in range(len(kp_group_idx)):
@@ -304,28 +307,32 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
 
         if i%2 == 0:
             # hard coded way: this is horizontal
-            print(f"Horizontal line {i+1}:")
+            print(f"~~~~~~Horizontal line {i+1}:~~~~~~")
             sorted_pts = sel_kps[sel_kps[:,0].argsort()]
             dists = np.diff(sorted_pts,axis=0)
             dists = np.linalg.norm(dists,axis=1)
 
         else:
             # these are vertical
-            print(f"Vertical line {i+1}:")
+            print(f"~~~~~~Vertical line {i+1}:~~~~~~")
             sorted_pts = sel_kps[sel_kps[:,1].argsort()]
             dists = np.diff(sorted_pts,axis=0)
             dists = np.linalg.norm(dists,axis=1)
         
-        # camera hfov is 31,1deg, vfov 0,96deg (diag fov 38,6)
+        # camera hfov is 31,1deg, vfov 23,5deg (diag fov 38,6)
         # the image plane is (roughly) 128 cm * 96 cm at 230cm distance
         # points on the target are roughly spaced 12,5 cm apart
         # the image plane is 320x240
         # meaning one pixel is h = 128cm/320=0,4cm (or v = 96cm/240 = 0,4 ofc)
-        print(dists)
-        print(f"no projection median:{np.median(dists):.2f}px, mean: {np.mean(dists):.2f}px")
-        dists = 0.4*dists
-        print(dists)
-        print(f"no projection median:{np.median(dists):.2f}cm, mean: {np.mean(dists):.2f}cm")
+        #print(dists)
+        #nproj_median = np.median(dists)
+        #nproj_mean = np.mean(dists)
+        print(f"Non-projected:\t--------------------")
+        print(f"PX:median: {np.median(dists):.2f}px, mean: {np.mean(dists):.2f}px")
+        #dists = 0.4*dists
+        #print(dists)
+        #print(f"CM:median: {0.4*nproj_median:.2f}cm, mean: {0.4*nproj_mean:.2f}cm")
+        
 
         # suuntavektori (heading vector? w/e its called its parallel to the line)
         # it is always (1,a) for a first degree polynomial
@@ -335,7 +342,7 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
         # a unit vector starting from origo can be "stretched" to get a scalar that tells us which point is closest to a data
         # we dot product the shifted data points with the unit vector as the "stretching"
         # then multiplying the unit vector with the scalar and shifting back by adding (0,b) we get coordinates of the data projected on the line
-
+        """
         line = Polynomial.fit(sorted_pts[:,0],sorted_pts[:,1],1)
         b,a = line.convert().coef
         v = np.array([1,a])
@@ -347,25 +354,62 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
         proj_sort = proj[proj[:,0].argsort()] if i % 2 == 0 else proj[proj[:,1].argsort()]
         dists_proj = np.diff(proj_sort,axis=0)
         dists_proj = np.linalg.norm(dists_proj,axis=1)
-        print(dists_proj)
-        print(f"projected median:{np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
-        dists_proj = 0.4*dists_proj
-        print(dists_proj)
-        print(f"projected median:{np.median(dists_proj):.2f}cm, mean: {np.mean(dists_proj):.2f}cm")
+        #print(dists_proj)
+        print("Projected:\t--------------------")
+        print(f"PX:median: {np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
+        #dists_proj = 0.4*dists_proj
+        #print(dists_proj)
+        #print(f"CM:median: {np.median(dists_proj):.2f}cm, mean: {np.mean(dists_proj):.2f}cm")
 
         axs_0[int(i/2)][i%2].set_xlim(0,320)
         axs_0[int(i/2)][i%2].set_ylim(0,240)
         x,y = line.linspace(n=50,domain = [0,320])
         axs_0[int(i/2)][i%2].plot(x,y)
         axs_0[int(i/2)][i%2].scatter(proj[:,0],proj[:,1],marker="x")
-
-        print(type(img),np.shape(img))
-        print(np.shape(imgs))
+        """
+        #print(type(img),np.shape(img))
+        #print(np.shape(imgs))
+        """
         for j in range(len(proj)):
             circ_img = imgs[i].copy()
             imgs[i]=cv.circle(circ_img, (int(proj[j,0]), int(proj[j,1])), radius=1, color=bgr_dict[list(bgr_dict.keys())[i]], thickness=1)
         for j in range(len(imgs)):
-            cv.imshow(f"projected line{i}",imgs[i])    
+            cv.imshow(f"projected line{i}",imgs[i])
+            cv.waitKey(1)    
+        """
+
+        # image is possibly magnified
+        # furthermore, the image is not taken in perfect control, meaning estimations are thrown off by this as well
+        # testing is done at l = 230cm
+        # image plane at this distance is 128cm*96cm
+        # meaning pixels are supposed to be 0,4 cm squares
+        # 12,5 cm means 31,25px in turn
+        h_fov = 31.1*(np.pi/180)
+        h_px_angle = h_fov / 320
+        v_fov = 23.5*(np.pi/180)
+        v_px_angle = v_fov / 240
+        scale = 0.4
+        total_len = np.linalg.norm(sorted_pts[0]-sorted_pts[-1])
+        expected_len = 31.25*len(dists)
+        print(f"total len: {total_len:.2f}px, scaled: {total_len*scale:.2f}cm")
+        print(f"supposed to be: {expected_len}px/{12.5*len(dists)}cm for {len(dists)+1} points")
+        factor = expected_len/total_len
+        print(f"transform factor: {factor}")
+        print(f"distance based on factor: {factor*230:.2f}cm")
+        # calculate axis tilt based on this?
+        # cos a = total_len/expected_len (when middle point is exaclty 230 away...)
+        if factor > 1: #len we got was shorter than expected (only 1 dataset reaches this afaik)
+            tilt = np.acos(total_len/expected_len)
+            print(f"at 230 cm tilt would be: {tilt*(180/np.pi):.2f}deg")
+            #probably another tautology type deal, but tilt is off expected value by about the amount of factor
+            print(f"interestingly factor*tilt is {factor*tilt*(180/np.pi):.2f}deg")
+        else: #len we got was longer than expected (so target is closer than 230)
+            # new distance is gotten from new_len*exp_dist/exp_len
+            estimated_dist = 31.25*230/np.mean(dists)
+            print(estimated_dist)
+
+            
+
 
 
 
@@ -409,10 +453,14 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
         #print(key,value)
     
     cv.imshow("mask",mask)
+    cv.waitKey(1)    
     cv.imshow("arith",mask_arith)
+    cv.waitKey(1)    
     cv.imshow("geom",mask_geom)
+    cv.waitKey(1)    
     for i in range(len(kp_mask)):
         cv.imshow(f"kp_mask{i}",kp_mask[i])
+        cv.waitKey(1)    
 
     for i in range(len(poly_hough_lines)):
         x_vals, y_vals = poly_hough_lines[i].linspace(n=50)
@@ -447,8 +495,9 @@ def pos_calc(img,kp,conts,lin_pol,lin_pts,dims,start_time=0):
 if __name__ == '__main__':
     
     imagefile  = cv.imread('img/data/13_50_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
     #imagefile  = cv.imread('img/data/13_55_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    #imagefile  = cv.imread('img/data/14_00_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
+    img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
 
     start_time = time.perf_counter()
@@ -460,4 +509,4 @@ if __name__ == '__main__':
 
     print(f"position_calc.py took: {progtime*10**3:.4f} ms")
     cv.waitKey(0)
-    cv.destroyAllWindows
+    cv.destroyAllWindows()
