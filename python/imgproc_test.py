@@ -9,33 +9,33 @@ class blobparams:
     params.blobColor = 255
 
     # binarization params
-    params.minThreshold = 200
+    params.minThreshold = 100
     params.maxThreshold = 250
     params.thresholdStep = 1
 
     # area 
     params.filterByArea = True
-    params.minArea = 6
+    params.minArea = 3
 
     # circularity
     params.filterByCircularity = True
-    params.minCircularity = 0.75
+    params.minCircularity = 0.8
 
     # convexity
     params.filterByConvexity = False
-    params.minConvexity = 0.01
+    params.minConvexity = 0.05
 
     # inertia
-    params.filterByInertia = True
-    params.minInertiaRatio = 0.4 #0.01
+    params.filterByInertia = False
+    params.minInertiaRatio = 0.01 #0.01
 
     # take contours
     params.collectContours = True
 
 # in hindsight following classes could be initialized in a constructor, oh well
 class houghparams:
-    lines_max=60
-    threshold=30
+    lines_max=200
+    threshold=20
     min_rho=-320
     max_rho=320 # this is usually gotten from img dimensions
     rho_step=1
@@ -119,9 +119,9 @@ def img_proc(img,showimg=True):
     mask = np.zeros(img.shape,np.uint8)
     cv.drawContours(mask,conts,-1,255,thickness=cv.FILLED)
 
-    # need to experiment or just figure out what sort of kernel to use. kernel dimensions should be dynamic?
-    # CURRENT KERNEL SIZE NOT GOOD; HOWEVER FILTERING WAS EXCELLENT SO THIS WORKS
-    kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE,(1,1))
+    # need to experiment or just figure out what sort of kernel to use
+    # maybe could figure out a dynamic kernel based on keypoints?
+    kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE,(4,4))
 
     # open first "shrinks" and then "grows" all light pixels
     mask = cv.morphologyEx(mask,cv.MORPH_OPEN,kernel)
@@ -159,9 +159,8 @@ def img_proc(img,showimg=True):
         cv.imshow("mask",mask)
         cv.imshow("original image",img)
         cv.imshow("blobs detected",output)
+        print("#########Press spacebar to save images#########")
         wait_ret = cv.waitKey(0)
-        cv.destroyAllWindows()
-
         if (wait_ret == 32 and __name__ != '__main__'): # wait_ret is 32 if spacebar was pressed during waitKey
 
             date = dt.datetime.now()
@@ -185,9 +184,11 @@ def img_proc(img,showimg=True):
 
 if __name__ == '__main__':
     
-    imagefile  = cv.imread('img/leds_far.png', cv.IMREAD_GRAYSCALE)
+    imagefile  = cv.imread('img/data/26-12-08_13-42-im_bw.png', cv.IMREAD_GRAYSCALE)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
     print("cv.imread tyyppi: ", type(imagefile), np.shape(imagefile))
     cv.imshow("blobs detected",imagefile)
 
     img_proc(imagefile)
+    cv.waitKey(0)
+    cv.destroyAllWindows()
