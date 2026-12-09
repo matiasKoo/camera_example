@@ -13,7 +13,7 @@ import imgproc_test as imp
 
 #params
 db_eps = 0.05
-db_min_samp = 15
+db_min_samp = 10
 
 # globals
 looped_points_bool_mask = [] #mask for keeping track of clusters
@@ -27,6 +27,19 @@ bgr_dict = {
     "green" : (0,255,0),
     "red" : (0,0,255)
 }
+
+
+# okay baseline pic initial test pic, distances were not controlled very well in these
+#img_str = 'img/data/13_50_19_11_26-im_bw.png'
+# intial test pic with about 15 deg tilt around vertical axis
+#img_str = 'img/data/13_55_19_11_26-im_bw.png'
+# intial test pic with about 45 deg tilt around vertical axis
+#img_str = 'img/data/14_00_19_11_26-im_bw.png'
+# second measurements, good baseline near perpendicular/centered pic
+img_str = "img/data/26-12-08_13-42-im_bw.png"
+# second measurements, camera at center height, moved right at 230cm radius a distance equal to ~15,7deg
+#img_str = "img/data/26-12-08_13-54-im_bw.png"
+
 
 def draw_kps(mask,kp,kp_idx=None,c_bgr=(0,0,255),flag=cv.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS):
     # draw only some indices
@@ -506,20 +519,10 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
     return end_time-start_time if start_time !=0 else 0
 
 if __name__ == '__main__':
-    # okay baseline pic initial test pic, distances were not controlled very well in these
-    #imagefile = cv.imread('img/data/13_50_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    # intial test pic with about 15 deg tilt around vertical axis
-    #imagefile = cv.imread('img/data/13_55_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    # intial test pic with about 45 deg tilt around vertical axis
-    #imagefile = cv.imread('img/data/14_00_19_11_26-im_bw.png', cv.IMREAD_GRAYSCALE)
-    # second measurements, good baseline near perpendicular/centered pic
-    #imagefile = cv.imread("img/data/26-12-08_13-42-im_bw.png", cv.IMREAD_GRAYSCALE)
-    # secon measurements, camera at center height, moved right at 230cm radius a distance equal to ~15,7deg
-    imagefile = cv.imread("img/data/26-12-08_13-54-im_bw.png", cv.IMREAD_GRAYSCALE)
-
+    
+    imagefile = cv.imread(img_str, cv.IMREAD_GRAYSCALE)
     #img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
-
     start_time = time.perf_counter()
     # img_proc returns class with keypoints, conts, lines_polar, lines_pts, img_dims
     ret = imp.img_proc(imagefile,showimg=True)
