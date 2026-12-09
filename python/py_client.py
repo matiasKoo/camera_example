@@ -24,5 +24,6 @@ img = cv.cvtColor(img,cv.COLOR_RGB2GRAY)
 connection.close()
 
 print(type(img),np.shape(img))
-cv.imshow("image",img)
+#cv.imshow("image",img)
 imp.img_proc(img)
+cv.destroyAllWindows()  
