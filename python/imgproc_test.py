@@ -156,22 +156,23 @@ def img_proc(img,showimg=True):
         cv.line(output,pts[i][0],pts[i][1],(0,255,0),1)
 
     if showimg:
-        cv.imshow("mask",mask)
+        #cv.imshow("mask",mask)
         cv.imshow("original image",img)
-        cv.imshow("blobs detected",output)
-        print("#########Press spacebar to save images#########")
+        #cv.imshow("blobs detected",output)
+        print("#########Press spacebar to save image/P to save mask/conts#########")
         wait_ret = cv.waitKey(0)
         if (wait_ret == 32 and __name__ != '__main__'): # wait_ret is 32 if spacebar was pressed during waitKey
 
             date = dt.datetime.now()
-            date_str = date.strftime("%y-%m-%d_%H-%M")
+            date_str = date.strftime("%y-%m-%d_%H-%M-%S")
             print(date_str, type(date_str))
             bw_str = "img/data/" + date_str + "-im_bw.png"
             line_str = "img/data/" + date_str + "-im_line.png"
             mask_str = "img/data/" + date_str + "-im_mask.png"
-            cv.imwrite(bw_str, img)
-            cv.imwrite(line_str, output)
-            cv.imwrite(mask_str, mask)
+            ret = cv.imwrite(bw_str, img)
+            #cv.imwrite(line_str, output)
+            #cv.imwrite(mask_str, mask)
+            print(ret)
             print("saved images to img/data/")
 
     retvals.keypoints = keypoints
