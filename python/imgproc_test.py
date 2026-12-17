@@ -9,21 +9,21 @@ class blobparams:
     params.blobColor = 255
 
     # binarization params
-    params.minThreshold = 100
+    params.minThreshold = 185 #200
     params.maxThreshold = 250
     params.thresholdStep = 1
 
     # area 
-    params.filterByArea = True
-    params.minArea = 3
+    params.filterByArea = False
+    params.minArea = 4
 
     # circularity
-    params.filterByCircularity = True
+    params.filterByCircularity = False
     params.minCircularity = 0.8
 
     # convexity
     params.filterByConvexity = False
-    params.minConvexity = 0.05
+    params.minConvexity = 0.9
 
     # inertia
     params.filterByInertia = False
@@ -35,7 +35,7 @@ class blobparams:
 # in hindsight following classes could be initialized in a constructor, oh well
 class houghparams:
     lines_max=200
-    threshold=20
+    threshold=15
     min_rho=-320
     max_rho=320 # this is usually gotten from img dimensions
     rho_step=1
