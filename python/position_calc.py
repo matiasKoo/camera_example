@@ -28,25 +28,33 @@ bgr_dict = {
     "red" : (0,0,255)
 }
 
-
-# okay baseline pic initial test pic, distances were not controlled very well in these
+#### First measurements ####
+# supposed to be 230cm, zero pan
 #img_str = 'img/data/13_50_19_11_26-im_bw.png'
-# intial test pic with about 15 deg tilt around vertical axis
+# 15 deg pan 
 #img_str = 'img/data/13_55_19_11_26-im_bw.png'
-# intial test pic with about 45 deg tilt around vertical axis
+# about 45 deg pan 
 #img_str = 'img/data/14_00_19_11_26-im_bw.png'
-# second measurements, good baseline near perpendicular/centered pic
-img_str = "img/data/26-12-08_13-42-im_bw.png"
-# second measurements, camera at center height, moved right at 230cm radius a distance equal to ~15,7deg
+
+#### Second measurements #### all at 230cm distance
+# near perpendicular
+#img_str = "img/data/26-12-08_13-42-im_bw.png"
+# ~16 deg pan (= camera moved along circle perimeter corresponding to 16 deg sector)
 #img_str = "img/data/26-12-08_13-54-im_bw.png"
 
+
+#### Third measurements #### taken at 230cm distance, pan +-0, 22.5, 45.0, tilt 0,15.8, roll 0,45,90
+# pan 0, tilt 0, roll 0
+img_str = "img/data/26-12-09_09-39-im_bw.png"
+# some other img
+#img_str = "img/data/26-12-09_10-53-05-im_bw.png"
 
 def draw_kps(mask,kp,kp_idx=None,c_bgr=(0,0,255),flag=cv.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS):
     # draw only some indices
     # for some reason I pass indices as a separate variable instead of just slicing the kp arr itself
     if kp_idx is not None:
         try:
-            len(kp_idx) # ints raise TypeError
+            len(kp_idx) #
             kp_sel = []
             #print(f"draw_kp() got indices:{type(kp_idx),kp_idx}")
             for i in range(len(kp_idx)):
@@ -54,9 +62,12 @@ def draw_kps(mask,kp,kp_idx=None,c_bgr=(0,0,255),flag=cv.DRAW_MATCHES_FLAGS_DRAW
         except TypeError:
             kp_sel = [kp[kp_idx]]
         
+        #return cv.drawKeypoints(mask, kp_sel, np.array([]), c_bgr,flag)
         return cv.drawKeypoints(mask, kp_sel, np.array([]), c_bgr,flag)
+        
     else:
         return cv.drawKeypoints(mask, kp, np.array([]), c_bgr,flag)
+        
 
 def close_figure(event):
     if event.key == 'escape' or event.key == 'enter':
@@ -224,12 +235,12 @@ def centroids_calc(looped_labels,shifted_pts,dims):
             centroid_dict.update({f"mean_geom_g{looped_labels[0][i]}":mean_geom})
     return centroid_dict
 
-
-def kp_classify(jenks,kp_arr,mean_lines,dims): # assumes shape (2,2*n,2)
-    ret = []
+def kp_classify(jenks,kp_arr,mean_lines,dims): # assumes mean_lines shape (2,n,2)
+    ret_groups = []
     for i in range(len(mean_lines)):
         lines = []
-        for j in range(len(mean_lines[i])):
+        kps_group_idx = []
+        for j in range(len(mean_lines[i])): # convert from polars
             rho,theta = mean_lines[i,j]
             b = rho/np.sin(theta)
             m = -np.cos(theta)/np.sin(theta)
@@ -241,35 +252,53 @@ def kp_classify(jenks,kp_arr,mean_lines,dims): # assumes shape (2,2*n,2)
         for j in range(len(lines)):
             coefs=lines[j].convert().coef
             # square of distance d from x0,y0 to mx+b
-            # d_sq = d**2 = (mx0-y0+b)**2 / (m**2 + 1)
+            # d_sq = d**2 = (m*x0-y0+b)**2 / (m**2 + 1)
             d_sq = (coefs[1]*kp_arr[:,0] - kp_arr[:,1] + coefs[0])**2 / (coefs[1]**2 + 1)
             # logic to classify close points in kp_arr
             # k means, log to reduce outlier impact
             log_d = np.log1p(d_sq)
-            #log_d_idx = np.stack((range(len(log_d)),log_d),axis=1) # need to keep original idx
             sorted_idx = np.argsort(log_d)
-            #fit_start = time.perf_counter()
             jenks.fit(log_d[sorted_idx])
-            #fit_end = time.perf_counter()
-            #print(f"~~~~~~~~~~~~~~~~~~~~~~~~~~~\nloop {1+i+j}:\njnb fit took: {(fit_end-fit_start)*10**3:.4f}ms\n~~~~~~~~~~~~~~~~~~~~~~~~~~~")
             #get lower group
             min_label = np.min(jenks.labels_)
             min_group_idx = np.asarray(jenks.labels_ == min_label).nonzero()[0]
-            ret.append(sorted_idx[min_group_idx])
+            kps_group_idx.append(sorted_idx[min_group_idx])
 
-        # calculate intersection of mean lines and classify a kp as center
-        # maybe not needed?
-        """
-        for j in range(len(lines)-1):
-            diff = lines[j]-lines[j+1]
-            # solving for x0 in g(x0)=0 gives us intersection (x0,y0) at f1(x0)=y0 
-            x_crossing = diff.roots()[0]
-            y_crossing = lines[0](x_crossing)
-            # calculate closest keypoint from each intersection
-            dists = np.sum((kp_arr-(x_crossing,y_crossing))** 2, axis=1) #squared dist
-            idx = np.argmin(dists)
-        """
-    return ret
+        if len(kps_group_idx) > 2:
+            print(f"selecting most likely groups, more than 2 in {"arith" if i == 0 else "geom"}, count: {len(lines)}")
+            # keep only 2 longest point groups 
+            pts_len_arr = []
+            for k in kps_group_idx:
+                pts_len_arr.append(len(k))
+                
+            pts_len_arr = np.sort(np.asarray(pts_len_arr))
+            longest = [pts_len_arr[-1],pts_len_arr[-2]]
+
+            longest_groups = [[],[]]
+            ctr = 0
+            for _,x in enumerate(kps_group_idx):
+                if ctr > 2:
+                    warnings.warn("there are 3 or more point groups with length equal to the longest or second longest group!")
+                else:
+                    if len(x) >= longest[0]:
+                        # is the longest group (at least)
+                        longest_groups[0] = x
+                        ctr += 1
+                    elif len(x) >= longest[1]:
+                        # is the second longest (at least)
+                        longest_groups[1] = x
+                        ctr += 1
+
+            kps_group_idx = longest_groups
+
+        # remove idx of the shared point to separate into its own category
+        center = np.intersect1d(kps_group_idx[0],kps_group_idx[1])
+        cent0,cent1 = (np.asarray(center == kps_group_idx[0]).nonzero()[0],np.asarray(center == kps_group_idx[1]).nonzero()[0])
+        kps_group_idx[0] = np.delete(kps_group_idx[0],cent0)
+        kps_group_idx[1] = np.delete(kps_group_idx[1],cent1)
+        ret_groups.append([center,kps_group_idx[0],kps_group_idx[1]])
+
+    return ret_groups
 
 def data_mean_line_projection(pts): # projects sorted points to a mean line
     # put this in its own function though it is not going to be used atm
@@ -299,10 +328,10 @@ def data_mean_line_projection(pts): # projects sorted points to a mean line
     dists_proj_y = np.linalg.norm(dists_proj_y,axis=1)
 
     dists_proj = dists_proj_x if np.mean(dists_proj_x) < np.mean(dists_proj_y) else dists_proj_y
-    print("Projected:\t--------------------")
+    print(f"Projected {"dists_proj_x" if np.median(dists_proj_x) < np.median(dists_proj_y) else "dists_proj_y"}:\t--------------------")
     print(f"PX:median: {np.median(dists_proj):.2f}px, mean: {np.mean(dists_proj):.2f}px")
 
-    return 
+    return proj
 
 def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
     global looped_points_bool_mask
@@ -336,47 +365,23 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
         elif "mean_geom" in key:
             mean_lines[1][int(key[-1])] = value[0],value[1]
 
-    #loop_monster_start = time.perf_counter()
     jenks = jnb(2)
-    kp_group_idx = kp_classify(jenks,kp_arr,mean_lines,dims)
-    print(f"group idx:\n{kp_group_idx}")
+    kp_groups_idx = kp_classify(jenks,kp_arr,mean_lines,dims)
+    print(f"group idx:\n{kp_groups_idx}")
 
-    if len(kp_group_idx) > 4:
-        print("selecting most likely lines, more than 2*2 classified")
-        # keep only 2*2 longest point groups (need to fix this when picking if mean/arith)
-        # this turned out way too long, probably not doing this the smart way
-        group_half = int(len(kp_group_idx)/2)
-        if group_half != len(kp_group_idx)/2:
-            warnings.warn("kp_group_idx not even")
-            print(f"group_half: {group_half}, len(kp_group_idx)/2: {len(kp_group_idx)/2}")
-
-        pts_len_arr = []
-        for x in kp_group_idx:
-            pts_len_arr.append(len(x))
-        pts_len_arr = np.reshape(np.asarray(pts_len_arr),(2,group_half))
-        pts_len_arr = np.sort(pts_len_arr,axis=1)
-        g0_longest = [pts_len_arr[0,-1],pts_len_arr[0,-2]]
-        g1_longest = [pts_len_arr[1,-1],pts_len_arr[1,-2]]
-        print(g0_longest,g1_longest)
-        shortened_kp_groups = []
-        for i,x in enumerate(kp_group_idx):
-            if i < group_half and (len(x) >= g0_longest[0] or len(x) >= g0_longest[1]):
-                shortened_kp_groups.append(x)
-            if i >=group_half and (len(x) >= g1_longest[0] or len(x) >= g1_longest[1]):
-                shortened_kp_groups.append(x)
-        kp_group_idx = shortened_kp_groups
-                
     #print(f"kp_classify took:{(time.perf_counter()-loop_monster_start)*10**3:.4f}ms")
     
     
     #fig, axs_0 = plt.subplots(2,2,squeeze=True)
-    center_pt_ari = np.intersect1d(kp_group_idx[0],kp_group_idx[1])
-    center_pt_geom = np.intersect1d(kp_group_idx[2],kp_group_idx[3])
-    print(center_pt_ari,center_pt_geom)
+    #center_pt_ari = np.intersect1d(kp_group_idx[0],kp_group_idx[1])
+    #center_pt_geom = np.intersect1d(kp_group_idx[2],kp_group_idx[3])
+    #print(center_pt_ari,center_pt_geom)
     #if img is not None:
     #   imgs = []
     #   for i in range(len(kp_group_idx)):
     #       imgs.append(img)
+
+    """
     for i in range(len(kp_group_idx)):
         sel_kps = kp_arr[kp_group_idx[i]]
         sorted_by_x = sel_kps[sel_kps[:,0].argsort()]
@@ -425,7 +430,7 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
         print(f"Distance based on ratio: {ratio*230:.2f}cm")
 
         # calculate axis tilt based on this?
-        # cos a = total_len/expected_len (when middle point is exaclty 230 away...)
+        # cos a = total_len/expected_len (when middle point is exactly 230 away...)
         #if ratio >= 1: #measured len shorter than expected len
         tilt = np.acos(total_len/expected_len)
         #else: #measured len longer than expected len
@@ -437,7 +442,196 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
         # painful naming convention
         estimated_dist = 31.25*230/np.mean(dists)
         print(f"Distance based on scale {estimated_dist:.2f}cm\n")
+    """
 
+
+    """
+    kps_join_idx = np.unique(np.concat(kp_group_idx[:2]))
+    points = kp_arr[kps_join_idx]
+    center = np.intersect1d(kp_group_idx[0],kp_group_idx[1])
+
+    pts_cent_idx0 = np.asarray(center == kp_group_idx[0]).nonzero()[0]
+    pts_cent_idx1 = np.asarray(center == kp_group_idx[1]).nonzero()[0]
+    
+    points_proj0 = data_mean_line_projection(kp_arr[kp_group_idx[0]])
+    points_proj1 = data_mean_line_projection(kp_arr[kp_group_idx[1]])
+    center_mean = np.mean([points_proj0[pts_cent_idx0].flatten(),points_proj1[pts_cent_idx1].flatten()],axis=0)
+    print("testing w/ projected data:")
+    points_proj0 = np.delete(points_proj0,pts_cent_idx0,axis=0)
+    points_proj1 = np.delete(points_proj1,pts_cent_idx1,axis=0)
+    proj0_sort = points_proj0[points_proj0[:,0].argsort()]
+    proj1_sort = points_proj1[points_proj1[:,0].argsort()]
+    points_proj = np.vstack((center_mean,proj0_sort,proj1_sort))
+
+ 
+    h0_diff_mean = np.mean(np.linalg.norm(np.diff(proj0_sort[:,0])))
+    w0_diff_mean = np.mean(np.linalg.norm(np.diff(proj0_sort[:,1])))
+    h1_diff_mean = np.mean(np.linalg.norm(np.diff(proj1_sort[:,0])))
+    w1_diff_mean = np.mean(np.linalg.norm(np.diff(proj1_sort[:,1])))
+    print(np.diff(proj0_sort[:,0]))
+    print(np.diff(proj0_sort[:,1]))
+    print(np.diff(proj1_sort[:,0]))
+    print(np.diff(proj1_sort[:,1]))
+
+    if h0_diff_mean < w0_diff_mean:
+        print("set 0, vertical")
+        print(len(proj0_sort))
+        ideal_vecs = np.vstack((ideal_vecs,ideal_v_line))
+    else:
+        print("set 0, horizontal")
+        print(len(proj0_sort))
+        ideal_vecs = np.vstack((ideal_vecs,ideal_h_line))
+
+    if h1_diff_mean < w1_diff_mean:
+        print("set 1, vertical")
+        print(len(proj1_sort))
+        ideal_vecs = np.vstack((ideal_vecs,ideal_v_line))
+    else:
+        print("set 1, horizontal")
+        print(len(proj1_sort))
+        ideal_vecs = np.vstack((ideal_vecs,ideal_h_line))
+    """
+    
+    # testing solving geometric transform
+    # for now making an ideal "cross" of keypoints with 7 horizontal, 5 vertical
+    # assuming a (240,320) image matrix, lets just say center is at 119,159
+    # an ideal constellation with 31px = 12,5cm would be at ~232,63cm (without distortion)
+
+    # making a mask of an "ideal" constellation 
+    # consists of two sets of points (7 and 5 points), each set defines a line, shared point is also the intersection
+    # points spaced 31 px apart (would result from 12,5cm spacing at 232cm distance without accounting for distortion)
+
+    ideal_vecs = np.zeros((11,2),dtype=np.uint8)
+    ideal_step = 31
+    ideal_center = np.array(dims)/2-1
+
+    # lines intersect at ideal_vecs[0] (119,159 in test case of 240x320)
+    # 7 points spaced 31 px apart, all on the same horizontal line y = 119
+    ideal_h = np.delete(np.arange(ideal_center[1]-(3*ideal_step),int(dims[1]/2)+1+(3*ideal_step),ideal_step),3)
+    ideal_h = np.vstack((np.ones(len(ideal_h))*119,ideal_h)).transpose()
+    # 5 points spaced 31 px apart with ideal_vecs[0][1] as the middle
+    ideal_v = np.delete(np.arange(ideal_center[0]-(2*ideal_step),int(dims[0]/2)+1+(2*ideal_step),ideal_step),2)
+    ideal_v = np.vstack((ideal_v,np.ones(len(ideal_v))*159)).transpose()
+
+    ideal_vecs = np.vstack((ideal_center,ideal_h,ideal_v)).astype(np.uint8)
+    print(ideal_center)
+    print(ideal_h)
+    print(ideal_v)
+    print(ideal_vecs)
+
+    kps_arith = []
+    kps_geom = []
+    ideals_list = [ideal_center.reshape((1,2)),ideal_h,ideal_v]
+
+    for i,idxg in enumerate(kp_groups_idx):
+        for j,kpg in enumerate(idxg):
+            if len(kpg) != len(ideals_list[j]):
+                print(f"index group length {len(kpg)} differs from expected {len(ideals_list[j])}")
+                print(ideals_list[j])
+                print(kpg)
+                print(kp_arr[kpg])
+                sorted = np.sort(kp_arr[kpg],axis=0)
+                h_diff = np.diff(sorted[:,1])
+                v_diff = np.diff(sorted[:,0])
+                print(f"{h_diff}\n{v_diff}")
+                #going to try out adding zeros/removing random point from mismatched set
+                #the homography algo _should_ be able to filter outliers
+                #it did not do very good, might be a problem with the parameters
+                if len(kpg)<len(ideals_list[j]):
+                    mod_set = np.vstack((kp_arr[kpg],np.zeros((len(ideals_list[j])-len(kpg),2))))
+                else:
+                    mod_set = np.zeros(len(ideals_list[j]))
+                    mod_set = kp_arr[kpg[:len(ideals_list[j])]]
+
+                sorted_set = np.sort(mod_set,axis=0)
+
+                if i == 0:
+                    kps_arith.append(sorted_set)
+                elif i == 1:
+                    kps_geom.append(sorted_set)
+
+            else:
+                sorted_set = np.sort(kp_arr[kpg],axis=0)
+                if i == 0:
+                    kps_arith.append(sorted_set)
+                elif i == 1:
+                    kps_geom.append(sorted_set)
+
+
+    #for i,x in enumerate([kps_arith,kps_geom]):
+    #    for j,y in enumerate(x):
+    #        print(i,j,y)
+
+
+    
+    #kps_arith = kp_arr[kps_idx_arith]
+    #kps_geom = kp_arr[kps_idx_geom]
+
+    #points_ints = np.asarray([kp_groups_idx[0]],dtype=int)
+    #print(points_ints)
+    #ideal_vecs = np.asarray(ideal_vecs,dtype=int)
+    #affine_mat,_ = cv.estimateAffine2D(ideal_vecs,points_proj)
+    #affine_mat,_ = cv.estimateAffine2D(ideal_vecs,points)
+    #affine_mat,inliers = cv.estimateAffine2D(ideal_vecs,points_proj,method=cv.LMEDS,confidence=0.89)
+    #print(f"inliers: {inliers}")
+
+    kps = np.asarray([
+        x 
+        for xs in kps_arith
+        for x in xs
+        ],dtype=np.float32) #should use logic to pick arithmetic or geometric mean, for now they're largely the same
+    
+    calib_pts = np.asarray(ideal_vecs,dtype=np.float32)
+    calibs_int = np.asarray(ideal_vecs,dtype=np.uint8)
+    kps_int = np.asarray(kps,dtype=np.uint8)
+
+    if len(kps) != len(calib_pts):
+        print("mismatch in detected keypoint group length")
+        
+    col_img = cv.cvtColor(np.zeros(dims,dtype=np.uint8),cv.COLOR_GRAY2BGR)
+    #indexing is inconsistent and I'm tired
+    col_img[calibs_int[:,0],calibs_int[:,1]] = bgr_dict["magenta"]
+    col_img[kps_int[:,1],kps_int[:,0]] = bgr_dict["green"]
+
+    cv.imshow("ideal=magenta/real=green",col_img)
+
+    # indexing is still inconsistent
+    calib_flip = np.column_stack((calib_pts[:,1],calib_pts[:,0]))
+    trans_mat,outliers = cv.findHomography(calib_flip,kps,method=cv.RANSAC)
+    print(outliers)
+
+    warp_mask = cv.cvtColor(np.zeros(dims,dtype=np.float32),cv.COLOR_GRAY2BGR)
+    print("mask shape",np.shape(warp_mask))
+    warp_mask[calibs_int[:,0],calibs_int[:,1]] = bgr_dict["magenta"]
+
+    warp_mask = cv.warpPerspective(warp_mask,trans_mat,(dims[1],dims[0]),warp_mask)
+    warp_mask[kps_int[:,1],kps_int[:,0]] = bgr_dict["green"]
+    cv.imshow("transfor, green=real",warp_mask)
+
+    # have not calibrated camera, going to create an estimate calibration matrix
+    f_x = 320
+    f_y = 240
+    c_x = 160
+    c_y = 120
+    K = np.array([
+        [f_x,   0, c_x],
+        [  0, f_y, c_y],
+        [  0,   0,   1]
+    ],dtype=np.float32)
+
+    num_solutions,rotation,translation,normal = cv.decomposeHomographyMat(trans_mat,K)
+    print(num_solutions,np.shape(rotation),np.shape(translation),np.shape(normal))
+    for i in range(num_solutions):
+        print(f"solution {i}")
+        rot_vec,_ = cv.Rodrigues(rotation[i])
+        angle_radians = np.linalg.norm(rot_vec)
+        axis = rot_vec.ravel() / angle_radians
+        print(f"Rotation axis: X={np.degrees(axis[0]):.3f}, Y={np.degrees(axis[1]):.3f}, Z={np.degrees(axis[2]):.3f}")
+
+        print(f"\t|rotation\t|translation\t|normal")
+        for j in range(3):
+            axis = ["x","y","z"]
+            print(f"      {axis[j]}\t|{rot_vec[j]}\t|{translation[i][j]}\t|{normal[i][j]}")
 
     end_time = time.perf_counter()
 
@@ -456,9 +650,23 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
         y = int(kp_arr[i][0])
         mask[x][y] = 255
 
+    kps_idx_arith = [
+        x 
+        for xs in kp_groups_idx[0]
+        for x in xs
+        ]
+    kps_idx_geom = [
+        x 
+        for xs in kp_groups_idx[1]
+        for x in xs
+        ]
+    
     kp_mask = []
-    for i in range(len(kp_group_idx)):
-        kp_mask.append(draw_kps(np.zeros(dims,dtype=np.uint8),kp,kp_group_idx[i],bgr_dict[list(bgr_dict.keys())[i]]))
+    for mean_method, kp_idx_set in enumerate(kp_groups_idx):
+        mask_temp = np.zeros(dims,dtype=np.uint8)
+        for line,kps in enumerate(kp_idx_set):
+            mask_temp = draw_kps(mask_temp,kp,kps,bgr_dict[list(bgr_dict.keys())[line]])
+        kp_mask.append(mask_temp)
 
     mask_arith = np.array(mask)
     mask_geom = np.array(mask)
@@ -521,7 +729,7 @@ def pos_calc(kp,conts,lin_pol,lin_pts,dims,start_time=0,img=None):
 if __name__ == '__main__':
     
     imagefile = cv.imread(img_str, cv.IMREAD_GRAYSCALE)
-    #img_rgb = cv.cvtColor(imagefile,cv.COLOR_GRAY2RGB)
+    #img_bgr = cv.cvtColor(imagefile,cv.COLOR_GRAY2BGR)
     assert imagefile is not None, "file could not be read, check with os.path.exists()"
     start_time = time.perf_counter()
     # img_proc returns class with keypoints, conts, lines_polar, lines_pts, img_dims
